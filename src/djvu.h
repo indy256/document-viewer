@@ -7,11 +7,13 @@
 #include <memory>
 #include "textpage.h"
 
+class QFileInfo;
+
 class DjvuDocument {
 public:
     DjvuDocument();
     ~DjvuDocument();
-    bool open(QByteArray data, const QString &directory, QString *error);
+    bool open(QByteArray data, const QFileInfo &source, QString *error);
     QVector<QSizeF> sizes() const;
     QImage render(int page, const QSize &fullSize, const QRect &tile);
     QVector<QVector<QRectF>> search(int page, const QString &query);

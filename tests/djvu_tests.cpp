@@ -9,6 +9,7 @@
 #include <IFFByteStream.h>
 #include <IW44Image.h>
 #include <QFile>
+#include <QFileInfo>
 #include <QPdfWriter>
 #include <QPainter>
 #include <QScrollBar>
@@ -99,7 +100,7 @@ private slots:
         QVERIFY(save(path, data));
         DjvuDocument document;
         QString error;
-        QVERIFY2(document.open(data, directory.path(), &error), qPrintable(error));
+        QVERIFY2(document.open(data, QFileInfo(path), &error), qPrintable(error));
         QCOMPARE(document.sizes().size(), 1);
         QCOMPARE(document.sizes().first(), rotation % 2 ? QSizeF(288, 216) : QSizeF(216, 288));
         const QSize extent = rotation % 2 ? QSize(400, 300) : QSize(300, 400);
@@ -197,17 +198,20 @@ private slots:
     }
     void indirectBook() {
         QTemporaryDir directory;
+        const auto path = directory.filePath("index.djvu");
         const auto data = fixture(2, 0, directory.path());
         QVERIFY(!data.isEmpty());
+        QVERIFY(save(path, data));
+        const QFileInfo source(path);
         DjvuDocument document;
         QString error;
-        QVERIFY2(document.open(data, directory.path(), &error), qPrintable(error));
+        QVERIFY2(document.open(data, source, &error), qPrintable(error));
         QCOMPARE(document.sizes().size(), 2);
         QVERIFY(!document.render(1, QSize(300, 400), QRect(0, 0, 100, 100)).isNull());
         QCOMPARE(document.search(1, "reader").size(), 1);
         QVERIFY(QFile::remove(directory.filePath("page1.djvu")));
         DjvuDocument missing;
-        QVERIFY(!missing.open(data, directory.path(), &error));
+        QVERIFY(!missing.open(data, source, &error));
         QVERIFY(!error.isEmpty());
     }
 };

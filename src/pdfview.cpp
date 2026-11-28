@@ -87,7 +87,7 @@ bool PdfView::open(const QString &path, const QString &password, QString *error)
         }
         if (isDjvu) {
             nextDjvu = std::make_unique<DjvuDocument>();
-            if (!nextDjvu->open(data, sourceInfo.canonicalPath(), error)) return false;
+            if (!nextDjvu->open(data, sourceInfo, error)) return false;
         }
     }
     const auto pass = password.toUtf8();

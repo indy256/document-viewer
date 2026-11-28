@@ -84,11 +84,11 @@ struct DjvuDocument::Impl {
 DjvuDocument::DjvuDocument() : impl(std::make_unique<Impl>()) {}
 DjvuDocument::~DjvuDocument() = default;
 
-bool DjvuDocument::open(QByteArray data, const QString &directory, QString *error) {
+bool DjvuDocument::open(QByteArray data, const QFileInfo &source, QString *error) {
     auto next = std::make_unique<Impl>();
     if (!next->context) { *error = "Could not initialize the DjVu decoder."; return false; }
     next->input = std::move(data);
-    next->directory = QDir(directory);
+    next->directory = source.canonicalPath();
     next->document = ddjvu_document_create(next->context, nullptr, false);
     if (!next->document || !next->wait([&] { return ddjvu_document_decoding_done(next->document); })
         || ddjvu_document_decoding_error(next->document)) {
