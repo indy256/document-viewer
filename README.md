@@ -28,6 +28,10 @@ Opening a file that is already open switches to its existing tab, preserving its
 position, zoom, and search. Relative paths and symbolic links to the same document
 are recognized; separate files with the same name still get separate tabs.
 
+Use the **Read** checkbox in the toolbar to mark the current document as read or unread.
+The status is saved by the source file's SHA-256 checksum in `read-status.ini` next to
+`session.json`, so renamed files and byte-identical copies share the same status across launches.
+
 The app automatically saves the tab order, active tab, each document's horizontal
 and vertical scroll positions, zoom percentage and fit mode, and window geometry
 on close and every five seconds. The next launch restores the session before

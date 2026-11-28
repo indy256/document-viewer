@@ -4,6 +4,7 @@
 #include "fileassociations.h"
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QShowEvent>
@@ -34,12 +35,17 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QSettings>
+#include <QStandardPaths>
 #include <memory>
 #include <algorithm>
 #include <cmath>
 
 Window::Window(const QString &sessionFile, int autosaveIntervalMs)
-    : sessionPath(sessionFile) {
+    : sessionPath(sessionFile),
+      readStatusPath(QDir(sessionFile.isEmpty()
+          ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+          : QFileInfo(sessionFile).absolutePath()).filePath("read-status.ini")) {
     resize(1100, 820);
     setMinimumSize(720, 480);
     setAcceptDrops(true);
@@ -229,6 +235,24 @@ void Window::setupToolbars() {
     auto findAction = toolbar->addAction("Find");
     findAction->setShortcut(QKeySequence::Find);
     controls.append(findAction);
+    readCheckbox = new QCheckBox("Read");
+    readCheckbox->setObjectName("documentReadStatus");
+    toolbar->addWidget(readCheckbox);
+    connect(readCheckbox, &QCheckBox::clicked, this, [this](bool read) {
+        const auto checksum = view ? view->checksum() : QString();
+        if (checksum.isEmpty()) return;
+        QSettings settings(readStatusPath, QSettings::IniFormat);
+        const auto previous = settings.value(checksum);
+        if (settings.status() == QSettings::NoError) {
+            settings.setValue(checksum, read);
+            settings.sync();
+            if (settings.status() == QSettings::NoError) return;
+            if (previous.isValid()) settings.setValue(checksum, previous);
+            else settings.remove(checksum);
+        }
+        readCheckbox->setChecked(previous.toBool());
+        statusBar()->showMessage("Could not save the document's read status.", 10000);
+    });
     addToolBarBreak();
     searchBar = addToolBar("Find in document");
     searchBar->setMovable(false);
@@ -455,6 +479,11 @@ void Window::syncControls() {
     view = qobject_cast<PdfView *>(tabs->currentWidget());
     const bool loaded = view && view->pageCount() > 0;
     enableControls(loaded);
+    const auto checksum = loaded ? view->checksum() : QString();
+    const bool hasChecksum = !checksum.isEmpty();
+    readCheckbox->setEnabled(hasChecksum);
+    readCheckbox->setChecked(hasChecksum &&
+        QSettings(readStatusPath, QSettings::IniFormat).value(checksum).toBool());
     const QSignalBlocker pageBlocker(page), zoomBlocker(zoom);
     page->setRange(1, loaded ? view->pageCount() : 1);
     page->setValue(loaded ? view->currentPage() + 1 : 1);

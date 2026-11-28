@@ -5,6 +5,7 @@
 
 class PdfView;
 class QAction;
+class QCheckBox;
 class QCloseEvent;
 class QComboBox;
 class QContextMenuEvent;
@@ -50,11 +51,13 @@ private:
     QLabel *searchCount;
     QAction *searchPrevious;
     QAction *searchNext;
+    QCheckBox *readCheckbox;
     QSpinBox *page;
     QComboBox *zoom;
     QLabel *total;
     QList<QAction *> controls;
     QString lastDirectory;
     QString sessionPath;
+    QString readStatusPath;
     bool restoringSession = false;
 };

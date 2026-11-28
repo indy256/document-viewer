@@ -16,6 +16,7 @@ public:
     explicit PdfView(QWidget *parent = nullptr);
     ~PdfView() override;
     bool open(const QString &path, const QString &password, QString *error);
+    QString checksum() const { return documentChecksum; }
     int pageCount() const { return sizes.size(); }
     int currentPage() const;
     double zoom() const { return scale; }
@@ -118,6 +119,7 @@ private:
     std::unique_ptr<DjvuDocument> djvu;
     FPDF_DOCUMENT document = nullptr;
     QByteArray bytes;
+    QString documentChecksum;
     QVector<QSizeF> sizes;
     QVector<QRectF> pages;
     QCache<QString, QImage> cache{64 * 1024}; // Cost in KiB, at most 64 MiB.

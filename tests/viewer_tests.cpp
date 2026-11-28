@@ -2,6 +2,7 @@
 #include "pdfview.h"
 #include "window.h"
 #include "viewerstyle.h"
+#include <QtCore/private/qzipreader_p.h>
 #include <QApplication>
 #include <QFile>
 #include <QPainter>
@@ -12,13 +13,16 @@
 #include <QWheelEvent>
 #include <QFontDatabase>
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -245,7 +249,8 @@ private slots:
         QString error;
         if (epub) {
             makeBook(path, false, "3.0");
-            pdf = renderEpub(path, &error);
+            QZipReader archive(path);
+            pdf = renderEpub(archive, &error);
         } else {
             {
                 QPdfWriter writer(path);
@@ -716,6 +721,80 @@ private slots:
         QCOMPARE(field->text(), QString("banana"));
         QCOMPARE(view->matchCount(), 1);
         QCOMPARE(other->searchText(), QString("another"));
+    }
+    void documentReadStatus_data() {
+        QTest::addColumn<QString>("extension");
+        QTest::newRow("PDF") << QString("pdf");
+        QTest::newRow("EPUB") << QString("epub");
+    }
+    void documentReadStatus() {
+        QFETCH(QString, extension);
+        QTemporaryDir directory;
+        const auto sessionPath = directory.filePath("session.json");
+        const auto readStatusPath = directory.filePath("read-status.ini");
+        const auto path = directory.filePath("book." + extension);
+        const auto copy = directory.filePath("copy." + extension);
+        const auto renamed = directory.filePath("renamed." + extension);
+        auto makeDocument = [&](const QString &fileName, bool revised) {
+            if (extension == "epub") makeBook(fileName, false, revised ? "2.0" : "3.0");
+            else {
+                QPdfWriter writer(fileName);
+                QPainter painter(&writer);
+                painter.drawText(50, 50, revised ? "Revised book" : "Book");
+            }
+        };
+        makeDocument(path, false);
+        QVERIFY(QFile::copy(path, copy));
+        QFile source(path);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const auto checksum = QString::fromLatin1(
+            QCryptographicHash::hash(source.readAll(), QCryptographicHash::Sha256).toHex());
+        source.close();
+        {
+            Window window(sessionPath);
+            QCoreApplication::processEvents();
+            auto tabs = window.findChild<QTabWidget *>();
+            auto read = window.findChild<QCheckBox *>("documentReadStatus");
+            QVERIFY(read);
+            QCOMPARE(read->text(), QString("Read"));
+            QVERIFY(!read->isEnabled());
+            QVERIFY(window.openDocument(path));
+            QVERIFY(read->isEnabled());
+            QVERIFY(!read->isChecked());
+            read->click();
+            QVERIFY(read->isChecked());
+            QSettings saved(readStatusPath, QSettings::IniFormat);
+            QCOMPARE(saved.allKeys(), QStringList{checksum});
+            QVERIFY(saved.value(checksum).toBool());
+            QVERIFY(window.openDocument(copy));
+            QVERIFY(read->isChecked());
+            window.closeTab(tabs->currentIndex());
+            window.closeTab(tabs->currentIndex());
+            QVERIFY(!read->isEnabled());
+            QVERIFY(!read->isChecked());
+            QVERIFY(window.close());
+        }
+        QVERIFY(QFile::rename(path, renamed));
+        makeDocument(path, true);
+        {
+            Window window(sessionPath);
+            QCoreApplication::processEvents();
+            auto tabs = window.findChild<QTabWidget *>();
+            auto read = window.findChild<QCheckBox *>("documentReadStatus");
+            QVERIFY(read);
+            QVERIFY(window.openDocument(renamed));
+            QVERIFY(read->isChecked());
+            QVERIFY(window.openDocument(path));
+            QVERIFY(!read->isChecked());
+            tabs->setCurrentIndex(0);
+            QVERIFY(read->isChecked());
+            read->click();
+            QVERIFY(!read->isChecked());
+            QVERIFY(window.openDocument(copy));
+            QVERIFY(!read->isChecked());
+            QSettings saved(readStatusPath, QSettings::IniFormat);
+            QCOMPARE(saved.value(checksum, true).toBool(), false);
+        }
     }
     void sessionRecovery() {
         QTemporaryDir directory;

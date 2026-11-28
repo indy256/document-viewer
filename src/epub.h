@@ -5,6 +5,8 @@
 #include <QPointF>
 #include <QUrl>
 
+class QZipReader;
+
 struct EpubDestination {
     int page;
     QPointF position; // Points from the top-left of the rendered PDF page.
@@ -12,4 +14,4 @@ struct EpubDestination {
 using EpubDestinations = QHash<QUrl, EpubDestination>;
 
 // Lay out an EPUB's reading-order content as an in-memory PDF for the common viewer.
-QByteArray renderEpub(const QString &path, QString *error, EpubDestinations *destinations = nullptr);
+QByteArray renderEpub(QZipReader &archive, QString *error, EpubDestinations *destinations = nullptr);

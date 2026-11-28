@@ -1,7 +1,9 @@
 #include "pdfview.h"
 #include "epub.h"
+#include <QtCore/private/qzipreader_p.h>
 #include <fpdf_text.h>
 #include <fpdf_doc.h>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QApplication>
@@ -13,6 +15,7 @@
 #include <QCursor>
 #include <QAction>
 #include <QPainterPath>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cmath>
 
@@ -48,28 +51,44 @@ PdfView::~PdfView() {
 }
 
 bool PdfView::open(const QString &path, const QString &password, QString *error) {
+    const QFileInfo sourceInfo(path);
+    const auto suffix = sourceInfo.suffix().toLower();
+    const bool isEpub = suffix == "epub";
+    const bool isDjvu = suffix == "djvu" || suffix == "djv";
+    QFile source(path);
+    if (!source.open(QIODevice::ReadOnly)) {
+        *error = isEpub ? QStringLiteral("Could not read the EPUB archive.") : source.errorString();
+        return false;
+    }
+    if (isDjvu && source.peek(8) != "AT&TFORM") {
+        *error = "This file could not be read as DjVu. It may be damaged or unsupported.";
+        return false;
+    }
+
     QByteArray data;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    bool hashed = false;
     std::unique_ptr<DjvuDocument> nextDjvu;
-    const auto suffix = QFileInfo(path).suffix().toLower();
     EpubDestinations nextDestinations;
-    if (suffix == "djvu" || suffix == "djv") {
-        nextDjvu = std::make_unique<DjvuDocument>();
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const bool ok = nextDjvu->open(path, error);
-        QApplication::restoreOverrideCursor();
-        if (!ok) return false;
-    } else if (suffix == "epub") {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        data = renderEpub(path, error, &nextDestinations);
-        QApplication::restoreOverrideCursor();
-        if (data.isEmpty()) return false;
-    } else {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            *error = file.errorString();
-            return false;
+    {
+        const bool showWaitCursor = isEpub || isDjvu;
+        if (showWaitCursor) QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto restoreCursor = qScopeGuard([showWaitCursor] {
+            if (showWaitCursor) QApplication::restoreOverrideCursor();
+        });
+        if (isEpub) {
+            QZipReader archive(&source);
+            data = renderEpub(archive, error, &nextDestinations);
+            if (data.isEmpty()) return false;
+            // Read the original archive before QZipReader closes the file.
+            hashed = source.seek(0) && hash.addData(&source);
+        } else {
+            data = source.readAll();
         }
-        data = file.readAll();
+        if (isDjvu) {
+            nextDjvu = std::make_unique<DjvuDocument>();
+            if (!nextDjvu->open(data, sourceInfo.canonicalPath(), error)) return false;
+        }
     }
     const auto pass = password.toUtf8();
     auto next = nextDjvu ? nullptr : FPDF_LoadMemDocument64(data.constData(), size_t(data.size()), pass.constData());
@@ -97,12 +116,17 @@ bool PdfView::open(const QString &path, const QString &password, QString *error)
         *error = QStringLiteral("This PDF has no pages.");
         return false;
     }
+    if (!isEpub && source.error() == QFileDevice::NoError) {
+        hash.addData(data);
+        hashed = true;
+    }
     clearSelection();
     textCache.clear();
     if (document) FPDF_CloseDocument(document);
     document = next;
     djvu = std::move(nextDjvu);
-    bytes = std::move(data); // PDFium borrows this memory until the document closes.
+    bytes = next ? std::move(data) : QByteArray(); // PDFium borrows this memory until the document closes.
+    documentChecksum = hashed ? QString::fromLatin1(hash.result().toHex()) : QString();
     sizes = std::move(nextSizes);
     epubDestinations = std::move(nextDestinations);
     pressedLink = {};

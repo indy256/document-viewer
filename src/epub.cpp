@@ -51,10 +51,9 @@ private:
 };
 }
 
-QByteArray renderEpub(const QString &path, QString *error, EpubDestinations *destinations) {
+QByteArray renderEpub(QZipReader &archive, QString *error, EpubDestinations *destinations) {
     EpubDestinations targets;
     auto fail = [error](const QString &message) { *error = message; return QByteArray(); };
-    QZipReader archive(path);
     if (!archive.isReadable()) return fail("Could not read the EPUB archive.");
     const auto entries = archive.fileInfoList();
     qint64 total = 0;

@@ -17,6 +17,7 @@
 #include <QTest>
 #include <QClipboard>
 #include <QApplication>
+#include <QCryptographicHash>
 
 using namespace DJVU;
 
@@ -94,10 +95,11 @@ private slots:
         QFETCH(int, rotation);
         QTemporaryDir directory;
         const auto path = directory.filePath(QString::fromUtf8("book-\xc3\xa9.DJV"));
-        QVERIFY(save(path, fixture(1, rotation)));
+        const auto data = fixture(1, rotation);
+        QVERIFY(save(path, data));
         DjvuDocument document;
         QString error;
-        QVERIFY2(document.open(path, &error), qPrintable(error));
+        QVERIFY2(document.open(data, directory.path(), &error), qPrintable(error));
         QCOMPARE(document.sizes().size(), 1);
         QCOMPARE(document.sizes().first(), rotation % 2 ? QSizeF(288, 216) : QSizeF(216, 288));
         const QSize extent = rotation % 2 ? QSize(400, 300) : QSize(300, 400);
@@ -147,7 +149,8 @@ private slots:
         const auto bad = directory.filePath("broken.djvu");
         const auto pdf = directory.filePath("other.pdf");
         const auto session = directory.filePath("session.json");
-        QVERIFY(save(path, fixture()));
+        const auto data = fixture();
+        QVERIFY(save(path, data));
         QVERIFY(save(bad, QByteArray::fromHex("41542654464f524d00000004444a5655")));
         { QPdfWriter writer(pdf); QPainter painter(&writer); painter.drawText(20, 30, "PDF"); }
         {
@@ -159,6 +162,8 @@ private slots:
             QCOMPARE(tabs->count(), 2);
             auto view = qobject_cast<PdfView *>(tabs->currentWidget());
             QCOMPARE(view->pageCount(), 2);
+            QCOMPARE(view->checksum(), QString::fromLatin1(
+                QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex()));
             view->setZoom(2.0);
             view->goToPage(1);
             QCOMPARE(view->currentPage(), 1);
@@ -192,19 +197,17 @@ private slots:
     }
     void indirectBook() {
         QTemporaryDir directory;
-        const auto path = directory.filePath("index.djvu");
         const auto data = fixture(2, 0, directory.path());
         QVERIFY(!data.isEmpty());
-        QVERIFY(save(path, data));
         DjvuDocument document;
         QString error;
-        QVERIFY2(document.open(path, &error), qPrintable(error));
+        QVERIFY2(document.open(data, directory.path(), &error), qPrintable(error));
         QCOMPARE(document.sizes().size(), 2);
         QVERIFY(!document.render(1, QSize(300, 400), QRect(0, 0, 100, 100)).isNull());
         QCOMPARE(document.search(1, "reader").size(), 1);
         QVERIFY(QFile::remove(directory.filePath("page1.djvu")));
         DjvuDocument missing;
-        QVERIFY(!missing.open(path, &error));
+        QVERIFY(!missing.open(data, directory.path(), &error));
         QVERIFY(!error.isEmpty());
     }
 };

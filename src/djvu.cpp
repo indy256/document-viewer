@@ -84,18 +84,11 @@ struct DjvuDocument::Impl {
 DjvuDocument::DjvuDocument() : impl(std::make_unique<Impl>()) {}
 DjvuDocument::~DjvuDocument() = default;
 
-bool DjvuDocument::open(const QString &path, QString *error) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) { *error = file.errorString(); return false; }
-    if (file.read(8) != QByteArray("AT&TFORM", 8)) {
-        *error = "This file could not be read as DjVu. It may be damaged or unsupported.";
-        return false;
-    }
+bool DjvuDocument::open(QByteArray data, const QString &directory, QString *error) {
     auto next = std::make_unique<Impl>();
     if (!next->context) { *error = "Could not initialize the DjVu decoder."; return false; }
-    file.seek(0);
-    next->input = file.readAll();
-    next->directory = QFileInfo(file).canonicalPath();
+    next->input = std::move(data);
+    next->directory = QDir(directory);
     next->document = ddjvu_document_create(next->context, nullptr, false);
     if (!next->document || !next->wait([&] { return ddjvu_document_decoding_done(next->document); })
         || ddjvu_document_decoding_error(next->document)) {

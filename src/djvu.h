@@ -1,4 +1,5 @@
 #pragma once
+#include <QByteArray>
 #include <QImage>
 #include <QRectF>
 #include <QString>
@@ -10,7 +11,7 @@ class DjvuDocument {
 public:
     DjvuDocument();
     ~DjvuDocument();
-    bool open(const QString &path, QString *error);
+    bool open(QByteArray data, const QString &directory, QString *error);
     QVector<QSizeF> sizes() const;
     QImage render(int page, const QSize &fullSize, const QRect &tile);
     QVector<QVector<QRectF>> search(int page, const QString &query);
