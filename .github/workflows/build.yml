@@ -86,7 +86,8 @@ jobs:
           AQT_CONFIG: ${{ github.workspace }}/.github/aqt.ini
         with:
           version: '6.11.2'
-          aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
+          # Includes the fix for Qt 6.11.2 ARM64 archives misidentified as ZIP.
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@deef894014202bdaca06e3ac732288e7cded8aed
           py7zrversion: '==1.1.0'
           # Linux's default archive set also supplies Qt's matching ICU libraries.
           cache: true
