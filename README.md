@@ -172,7 +172,7 @@ CMake downloads the matching platform/architecture release `chromium/8044` at fi
 its SHA-256 checksum. Subsequent builds use the cached dependency. PDF files stay
 local. PDFium's license and third-party notices are included in the build output.
 
-Build targets include Windows x64/ARM64, Linux x64, and macOS x64/ARM64.
+Build targets include Windows x64/ARM64, Linux x64/ARM64, and macOS x64/ARM64.
 Text selection, editing, and printing are
 outside the current scope. Rendering runs on the UI thread, so unusually complex
 pages can briefly delay input. The file is kept in memory while open; rendered
@@ -233,12 +233,13 @@ pages, web links, drag cancellation, and EPUB chapter anchors.
 
 `.github/workflows/build.yml` runs on pushes, pull requests, and manual dispatch:
 
-| Runner | Toolchain / architecture |
-| --- | --- |
-| `windows-latest` | MSVC 2026, x64 |
-| `windows-11-vs2026-arm` | MSVC 2026, ARM64 |
-| `ubuntu-latest` | GCC, x64 |
-| `macos-latest` | Apple Clang, ARM64 |
+| Runner | Toolchain / architecture | Artifact |
+| --- | --- | --- |
+| `windows-latest` | MSVC 2026, x64 | `dv-windows-x64.exe` |
+| `windows-11-vs2026-arm` | MSVC 2026, ARM64 | `dv-windows-arm64.exe` |
+| `ubuntu-latest` | GCC, x64 | `dv-linux-x64.AppImage` |
+| `ubuntu-24.04-arm` | GCC, ARM64 | `dv-linux-arm64.AppImage` |
+| `macos-latest` | Apple Clang, ARM64 | `dv-macos-arm64.dmg` |
 
 Windows jobs compile pinned Qt 6.11.2 Base and SVG sources with MSVC, LTO, and
 size optimization. The installed Qt kits are cached by architecture, compiler,
@@ -249,24 +250,15 @@ from the environment.
 
 Linux and macOS jobs install prebuilt Qt 6.11.2 with matching private headers.
 Each job configures CMake/Ninja, builds, runs the offscreen Qt tests, and deploys
-the application with its Qt and PDFium dependencies. Platform-specific PDFium archives are pinned by SHA-256.
-Failed jobs upload test logs. Successful jobs upload a
-platform artifact:
+the application with its Qt and PDFium dependencies. Platform-specific PDFium
+archives are pinned by SHA-256. Successful jobs upload direct downloads, and
+failed jobs upload test logs as uncompressed tar files.
 
-| Artifact | Contents |
-| --- | --- |
-| `dv-windows-x64.exe` | `dv-windows-x64.exe` |
-| `dv-windows-arm64.exe` | `dv-windows-arm64.exe` |
-| `dv-linux-x64.AppImage` | Direct AppImage download |
-| `dv-macos-arm64.dmg` | Direct disk image download |
-
-Workflow artifacts are uploaded directly with `archive: false`, without ZIP
-wrappers. For Linux, run `chmod +x dv-linux-x64.AppImage` after downloading the
-AppImage. Failed-job logs are uploaded as uncompressed tar files. Windows files launch directly;
-open the macOS disk image and launch or copy
-`DocumentViewer.app`.
+Windows files launch directly. On Linux, make the downloaded AppImage executable
+with `chmod +x`. On macOS, open the disk image and launch or copy `DocumentViewer.app`.
 The macOS app is not Developer ID signed or notarized.
-Linux artifacts target the runner's distribution/runtime generation.
+Linux artifacts target the runner's distribution/runtime generation. The ARM64
+AppImage uses the Qt kit built for Ubuntu 24.04 (glibc 2.39).
 
 For a portable local configure with Qt available in `CMAKE_PREFIX_PATH`:
 
@@ -334,16 +326,13 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-The release job runs only for `v*` tags, after all four platform builds and tests
+The release job runs only for `v*` tags, after all platform builds and tests
 succeed. Branch builds and pull requests do not publish releases. You can also
 dispatch the workflow for an existing version tag with
 `gh workflow run build.yml --ref v1.0.0`.
 Tags containing a hyphen, such as `v1.1.0-rc.1`, produce prereleases.
 
-Release assets are direct downloads: `dv-windows-x64.exe`,
-`dv-windows-arm64.exe`, `dv-macos-arm64.dmg`, and `dv-linux-x64.AppImage`.
-For Linux, run `chmod +x dv-linux-x64.AppImage` after downloading.
-No ZIP wrapper is added to release downloads.
+Releases publish the [workflow artifacts](#github-actions) as direct downloads.
 
 Release notes are generated automatically. All assets are uploaded to a draft
 before publication. Existing releases are never overwritten; if an upload fails,

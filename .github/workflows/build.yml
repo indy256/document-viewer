@@ -22,23 +22,22 @@ jobs:
       matrix:
         include:
           - runner: windows-latest
-            vs-version: '18'
             msvc-arch: x64
             package-platform: windows
             package-name: dv-windows-x64.exe
           - runner: windows-11-vs2026-arm
-            vs-version: '18'
             msvc-arch: arm64
             package-platform: windows
             package-name: dv-windows-arm64.exe
           - runner: ubuntu-latest
-            qt-host: linux
-            qt-arch: linux_gcc_64
             package-platform: linux
             package-name: dv-linux-x64.AppImage
+            appimagetool-sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          - runner: ubuntu-24.04-arm
+            package-platform: linux
+            package-name: dv-linux-arm64.AppImage
+            appimagetool-sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
           - runner: macos-latest
-            qt-host: mac
-            qt-arch: clang_64
             package-platform: macos
             package-name: dv-macos-arm64.dmg
     steps:
@@ -49,13 +48,7 @@ jobs:
       - name: Set up MSVC
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/setup-msvc-ci.ps1 -Architecture ${{ matrix.msvc-arch }} -VisualStudioMajor ${{ matrix.vs-version }}
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build patchelf fonts-dejavu-core libgl1-mesa-dev libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0 xvfb
+        run: ./scripts/setup-msvc-ci.ps1 -Architecture ${{ matrix.msvc-arch }} -VisualStudioMajor 18
 
       - name: Identify Windows Qt toolchain
         if: runner.os == 'Windows'
@@ -93,13 +86,16 @@ jobs:
           AQT_CONFIG: ${{ github.workspace }}/.github/aqt.ini
         with:
           version: '6.11.2'
-          host: ${{ matrix.qt-host }}
-          arch: ${{ matrix.qt-arch }}
           aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
           py7zrversion: '==1.1.0'
           # Linux's default archive set also supplies Qt's matching ICU libraries.
           cache: true
           cache-key-prefix: qt-6.11.2-${{ matrix.runner }}
+
+      - name: Install additional Linux dependencies
+        if: runner.os == 'Linux'
+        # The Qt action already refreshes apt and installs the Qt system packages.
+        run: sudo apt-get install -y ninja-build patchelf fonts-dejavu-core libegl1 libopengl0 xvfb
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_TESTING=ON -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/stage -DCMAKE_INSTALL_LIBDIR=lib
@@ -130,8 +126,8 @@ jobs:
       - name: Install AppImage packaging tool
         if: runner.os == 'Linux'
         run: |
-          curl -fL https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o build/appimagetool
-          echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  build/appimagetool' | sha256sum -c -
+          curl -fL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$(uname -m).AppImage" -o build/appimagetool
+          echo '${{ matrix.appimagetool-sha256 }}  build/appimagetool' | sha256sum -c -
           chmod +x build/appimagetool
 
       - name: Create single-file distribution
@@ -201,7 +197,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-files
-          for file in dv-windows-x64.exe dv-windows-arm64.exe dv-macos-arm64.dmg dv-linux-x64.AppImage; do
+          for file in dv-windows-x64.exe dv-windows-arm64.exe dv-macos-arm64.dmg dv-linux-x64.AppImage dv-linux-arm64.AppImage; do
             test -s "$file"
           done
 

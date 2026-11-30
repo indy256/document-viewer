@@ -52,8 +52,10 @@ elif args.platform == "linux":
     # Remove the previous packaging icon when reusing an install tree.
     (stage / "DocumentViewer.svg").unlink(missing_ok=True)
     (stage / "AppRun").chmod(0o755)
-    run(args.appimagetool.resolve(), "--appimage-extract-and-run", stage, output,
-        env={**os.environ, "ARCH": "x86_64", "VERSION": "1.0"})
+    # Let appimagetool detect the staged binaries' architecture.
+    env = {**os.environ, "VERSION": "1.0"}
+    env.pop("ARCH", None)
+    run(args.appimagetool.resolve(), "--appimage-extract-and-run", stage, output, env=env)
     output.chmod(0o755)
 else:
     if not (stage / "DocumentViewer.app").is_dir():

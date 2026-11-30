@@ -125,10 +125,15 @@ bool installLatest(QWidget *parent, const std::function<bool()> &saveSession) {
 #elif defined(Q_PROCESSOR_X86_64)
     assetName = "dv-windows-x64.exe";
 #endif
-#elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
+#elif defined(Q_OS_LINUX)
     target = qEnvironmentVariable("APPIMAGE");
+#if defined(Q_PROCESSOR_ARM_64)
+    assetName = "dv-linux-arm64.AppImage";
+#elif defined(Q_PROCESSOR_X86_64)
     assetName = "dv-linux-x64.AppImage";
-    if (target.isEmpty()) return notify("Run the AppImage release to update it automatically.");
+#endif
+    if (!assetName.isEmpty() && target.isEmpty())
+        return notify("Run the AppImage release to update it automatically.");
 #elif defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
     QDir bundle(QCoreApplication::applicationDirPath());
     if (!bundle.cdUp() || !bundle.cdUp() || !bundle.dirName().endsWith(".app"))
