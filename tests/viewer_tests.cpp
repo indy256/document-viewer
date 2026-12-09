@@ -13,7 +13,6 @@
 #include <QWheelEvent>
 #include <QFontDatabase>
 #include <QAction>
-#include <QCheckBox>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
@@ -21,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSettings>
 #include <QSpinBox>
@@ -722,78 +722,86 @@ private slots:
         QCOMPARE(view->matchCount(), 1);
         QCOMPARE(other->searchText(), QString("another"));
     }
-    void documentReadStatus_data() {
-        QTest::addColumn<QString>("extension");
-        QTest::newRow("PDF") << QString("pdf");
-        QTest::newRow("EPUB") << QString("epub");
-    }
-    void documentReadStatus() {
-        QFETCH(QString, extension);
+    void documentReadingProgress() {
         QTemporaryDir directory;
         const auto sessionPath = directory.filePath("session.json");
         const auto readStatusPath = directory.filePath("read-status.ini");
-        const auto path = directory.filePath("book." + extension);
-        const auto copy = directory.filePath("copy." + extension);
-        const auto renamed = directory.filePath("renamed." + extension);
-        auto makeDocument = [&](const QString &fileName, bool revised) {
-            if (extension == "epub") makeBook(fileName, false, revised ? "2.0" : "3.0");
-            else {
-                QPdfWriter writer(fileName);
-                QPainter painter(&writer);
-                painter.drawText(50, 50, revised ? "Revised book" : "Book");
+        const auto path = directory.filePath("book.pdf");
+        const auto copy = directory.filePath("copy.pdf");
+        const auto renamed = directory.filePath("renamed.pdf");
+        auto makeDocument = [](const QString &fileName, const QString &title) {
+            QPdfWriter writer(fileName);
+            writer.setResolution(72);
+            QPainter painter(&writer);
+            for (int i = 1; i <= 8; ++i) {
+                if (i > 1) writer.newPage();
+                painter.drawText(50, 50, QString("%1, page %2").arg(title).arg(i));
             }
         };
-        makeDocument(path, false);
+        makeDocument(path, "Book");
         QVERIFY(QFile::copy(path, copy));
         QFile source(path);
         QVERIFY(source.open(QIODevice::ReadOnly));
         const auto checksum = QString::fromLatin1(
             QCryptographicHash::hash(source.readAll(), QCryptographicHash::Sha256).toHex());
         source.close();
+        auto savedPages = [&] {
+            return QSettings(readStatusPath, QSettings::IniFormat).value(checksum).toString();
+        };
+        {
+            QSettings legacy(readStatusPath, QSettings::IniFormat);
+            legacy.setValue(checksum, true);
+            legacy.sync();
+        }
         {
             Window window(sessionPath);
             QCoreApplication::processEvents();
             auto tabs = window.findChild<QTabWidget *>();
-            auto read = window.findChild<QCheckBox *>("documentReadStatus");
-            QVERIFY(read);
-            QCOMPARE(read->text(), QString("Read"));
-            QVERIFY(!read->isEnabled());
+            auto progress = window.findChild<QLabel *>("documentReadingProgress");
+            QVERIFY(progress);
+            QVERIFY(progress->text().isEmpty());
             QVERIFY(window.openDocument(path));
-            QVERIFY(read->isEnabled());
-            QVERIFY(!read->isChecked());
-            read->click();
-            QVERIFY(read->isChecked());
-            QSettings saved(readStatusPath, QSettings::IniFormat);
-            QCOMPARE(saved.allKeys(), QStringList{checksum});
-            QVERIFY(saved.value(checksum).toBool());
+            auto book = qobject_cast<PdfView *>(tabs->currentWidget());
+            QCOMPARE(progress->text(), QString("0% viewed"));
+            window.show();
+            book->setZoom(2.0);
+            book->goToPage(0);
+            QTRY_COMPARE(progress->text(), QString("12% viewed"));
+            book->goToPage(1);
+            QTRY_COMPARE(progress->text(), QString("25% viewed"));
+            book->goToPage(4);
+            QTRY_COMPARE(progress->text(), QString("37% viewed"));
+            QCOMPARE(progress->toolTip(), QString("3 of 8 pages viewed"));
+            QTRY_COMPARE(savedPages(), QString("1-2,5"));
+            book->goToPage(0);
+            QCoreApplication::processEvents();
+            QCOMPARE(progress->text(), QString("37% viewed"));
             QVERIFY(window.openDocument(copy));
-            QVERIFY(read->isChecked());
+            auto duplicate = qobject_cast<PdfView *>(tabs->currentWidget());
+            book->goToPage(6); // Navigation in a hidden tab does not count as viewing.
+            duplicate->setZoom(2.0);
+            duplicate->goToPage(7);
+            QTRY_COMPARE(progress->text(), QString("50% viewed"));
             window.closeTab(tabs->currentIndex());
             window.closeTab(tabs->currentIndex());
-            QVERIFY(!read->isEnabled());
-            QVERIFY(!read->isChecked());
+            QVERIFY(progress->text().isEmpty());
             QVERIFY(window.close());
+            QCOMPARE(savedPages(), QString("1-2,5,8"));
         }
         QVERIFY(QFile::rename(path, renamed));
-        makeDocument(path, true);
+        makeDocument(path, "Revised book");
         {
             Window window(sessionPath);
             QCoreApplication::processEvents();
             auto tabs = window.findChild<QTabWidget *>();
-            auto read = window.findChild<QCheckBox *>("documentReadStatus");
-            QVERIFY(read);
+            auto progress = window.findChild<QLabel *>("documentReadingProgress");
+            QVERIFY(progress);
             QVERIFY(window.openDocument(renamed));
-            QVERIFY(read->isChecked());
+            QCOMPARE(progress->text(), QString("50% viewed"));
             QVERIFY(window.openDocument(path));
-            QVERIFY(!read->isChecked());
+            QCOMPARE(progress->text(), QString("0% viewed"));
             tabs->setCurrentIndex(0);
-            QVERIFY(read->isChecked());
-            read->click();
-            QVERIFY(!read->isChecked());
-            QVERIFY(window.openDocument(copy));
-            QVERIFY(!read->isChecked());
-            QSettings saved(readStatusPath, QSettings::IniFormat);
-            QCOMPARE(saved.value(checksum, true).toBool(), false);
+            QCOMPARE(progress->text(), QString("50% viewed"));
         }
     }
     void sessionRecovery() {

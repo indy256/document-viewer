@@ -38,6 +38,7 @@ public:
     void copySelection();
 signals:
     void pageChanged(int page);
+    void pagesViewed(const QList<int> &pages);
     void zoomChanged(double zoom);
     void searchChanged();
 protected:

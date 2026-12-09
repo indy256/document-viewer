@@ -1,11 +1,14 @@
 #pragma once
 #include <QMainWindow>
+#include <QBitArray>
+#include <QHash>
 #include <QList>
+#include <QSet>
 #include <QString>
+#include <QTimer>
 
 class PdfView;
 class QAction;
-class QCheckBox;
 class QCloseEvent;
 class QComboBox;
 class QContextMenuEvent;
@@ -43,6 +46,8 @@ private:
     void syncControls();
     void syncSearch();
     void enableControls(bool enabled);
+    void updateReadingProgress(const QList<int> &viewedPages = {});
+    void saveReadingProgress();
 
     PdfView *view = nullptr;
     QTabWidget *tabs;
@@ -51,7 +56,7 @@ private:
     QLabel *searchCount;
     QAction *searchPrevious;
     QAction *searchNext;
-    QCheckBox *readCheckbox;
+    QLabel *readProgressLabel;
     QSpinBox *page;
     QComboBox *zoom;
     QLabel *total;
@@ -59,5 +64,8 @@ private:
     QString lastDirectory;
     QString sessionPath;
     QString readStatusPath;
+    QHash<QString, QBitArray> readingProgress;
+    QSet<QString> pendingProgress;
+    QTimer progressSaveTimer;
     bool restoringSession = false;
 };

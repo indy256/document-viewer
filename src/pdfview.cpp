@@ -575,6 +575,7 @@ void PdfView::paintEvent(QPaintEvent *) {
     const QPoint offset(horizontalScrollBar()->value(), verticalScrollBar()->value());
     constexpr int tileSize = 512;
     const double dpr = devicePixelRatioF();
+    QList<int> viewed;
     for (int i = 0; i < pages.size(); ++i) {
         const QRect rect = pages[i].translated(-offset).toAlignedRect();
         if (rect.top() > viewport()->height()) break;
@@ -585,6 +586,7 @@ void PdfView::paintEvent(QPaintEvent *) {
         if (visible.isEmpty()) continue;
         FPDF_PAGE page = nullptr;
         bool renderFailed = false;
+        bool drewPage = false;
         for (int y = visible.top() / tileSize; y <= visible.bottom() / tileSize; ++y) {
             for (int x = visible.left() / tileSize; x <= visible.right() / tileSize; ++x) {
                 const QString key = QString("%1/%2/%3/%4").arg(i).arg(x).arg(y).arg(dpr);
@@ -614,10 +616,14 @@ void PdfView::paintEvent(QPaintEvent *) {
                     cache.insert(key, rendered, cost);
                     image = cache.object(key);
                 }
-                if (image) painter.drawImage(rect.topLeft() + QPoint(x * tileSize, y * tileSize), *image);
+                if (image) {
+                    painter.drawImage(rect.topLeft() + QPoint(x * tileSize, y * tileSize), *image);
+                    drewPage = true;
+                }
             }
         }
         if (page) FPDF_ClosePage(page);
+        if (drewPage) viewed.append(i);
         if (renderFailed) {
             painter.setPen(QColor("#66758c"));
             painter.drawText(rect.intersected(viewport()->rect()), Qt::AlignCenter,
@@ -651,4 +657,6 @@ void PdfView::paintEvent(QPaintEvent *) {
             }
         }
     }
+    painter.end();
+    if (!viewed.isEmpty()) emit pagesViewed(viewed);
 }

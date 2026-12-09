@@ -4,7 +4,6 @@
 #include "fileassociations.h"
 #include <QAction>
 #include <QApplication>
-#include <QCheckBox>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QShowEvent>
@@ -17,6 +16,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLockFile>
 #include <QMessageBox>
 #include <QContextMenuEvent>
 #include <QMenu>
@@ -25,7 +25,6 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QToolBar>
-#include <QTimer>
 #include <QTabWidget>
 #include <QCloseEvent>
 #include <QDir>
@@ -40,6 +39,34 @@
 #include <memory>
 #include <algorithm>
 #include <cmath>
+#include <utility>
+
+namespace {
+QBitArray parsePageRanges(const QString &value, qsizetype pageCount) {
+    QBitArray pages(pageCount);
+    for (const auto range : QStringView(value).split(',')) {
+        const auto dash = range.indexOf('-');
+        bool ok = false;
+        const int first = (dash < 0 ? range : range.first(dash)).toInt(&ok);
+        if (!ok || first < 1 || first > pageCount) continue;
+        const int last = dash < 0 ? first : range.sliced(dash + 1).toInt(&ok);
+        if (ok && last >= first) pages.fill(true, first - 1, std::min<qsizetype>(last, pageCount));
+    }
+    return pages;
+}
+
+QString formatPageRanges(const QBitArray &pages) {
+    QStringList ranges;
+    for (qsizetype first = 0; first < pages.size(); ++first) {
+        if (!pages.testBit(first)) continue;
+        auto last = first;
+        while (last + 1 < pages.size() && pages.testBit(last + 1)) ++last;
+        ranges.append(first == last ? QString::number(first + 1) : QString("%1-%2").arg(first + 1).arg(last + 1));
+        first = last;
+    }
+    return ranges.join(',');
+}
+}
 
 Window::Window(const QString &sessionFile, int autosaveIntervalMs)
     : sessionPath(sessionFile),
@@ -55,6 +82,8 @@ Window::Window(const QString &sessionFile, int autosaveIntervalMs)
     tabs->setDocumentMode(true);
     setCentralWidget(tabs);
     setupToolbars();
+    progressSaveTimer.setSingleShot(true);
+    connect(&progressSaveTimer, &QTimer::timeout, this, &Window::saveReadingProgress);
     connect(tabs, &QTabWidget::currentChanged, this, [this] { syncControls(); });
     connect(tabs, &QTabWidget::tabCloseRequested, this, &Window::closeTab);
     auto closeAction = new QAction("Close tab", this);
@@ -235,24 +264,9 @@ void Window::setupToolbars() {
     auto findAction = toolbar->addAction("Find");
     findAction->setShortcut(QKeySequence::Find);
     controls.append(findAction);
-    readCheckbox = new QCheckBox("Read");
-    readCheckbox->setObjectName("documentReadStatus");
-    toolbar->addWidget(readCheckbox);
-    connect(readCheckbox, &QCheckBox::clicked, this, [this](bool read) {
-        const auto checksum = view ? view->checksum() : QString();
-        if (checksum.isEmpty()) return;
-        QSettings settings(readStatusPath, QSettings::IniFormat);
-        const auto previous = settings.value(checksum);
-        if (settings.status() == QSettings::NoError) {
-            settings.setValue(checksum, read);
-            settings.sync();
-            if (settings.status() == QSettings::NoError) return;
-            if (previous.isValid()) settings.setValue(checksum, previous);
-            else settings.remove(checksum);
-        }
-        readCheckbox->setChecked(previous.toBool());
-        statusBar()->showMessage("Could not save the document's read status.", 10000);
-    });
+    readProgressLabel = new QLabel;
+    readProgressLabel->setObjectName("documentReadingProgress");
+    toolbar->addWidget(readProgressLabel);
     addToolBarBreak();
     searchBar = addToolBar("Find in document");
     searchBar->setMovable(false);
@@ -397,6 +411,7 @@ bool Window::saveSession() {
 
 void Window::closeEvent(QCloseEvent *event) {
     saveSession();
+    saveReadingProgress();
     QMainWindow::closeEvent(event);
 }
 
@@ -451,6 +466,7 @@ void Window::restoreSession() {
     if (activeView) tabs->setCurrentWidget(activeView);
     syncControls();
     restoringSession = false;
+    if (view) view->viewport()->update();
     if (skipped)
         statusBar()->showMessage(QString("Restored session; %1 document(s) could not be reopened.").arg(skipped), 15000);
 }
@@ -462,6 +478,10 @@ void Window::addEmptyTab() {
 }
 
 void Window::connectView(PdfView *pdf) {
+    connect(pdf, &PdfView::pagesViewed, this, [this, pdf](const QList<int> &pages) {
+        if (pdf == view && pdf->isVisible() && !isMinimized() && !restoringSession)
+            updateReadingProgress(pages);
+    });
     connect(pdf, &PdfView::searchChanged, this, [this, pdf] { if (pdf == view) syncSearch(); });
     connect(pdf, &PdfView::pageChanged, this, [this, pdf](int n) {
         if (pdf != view) return;
@@ -479,11 +499,7 @@ void Window::syncControls() {
     view = qobject_cast<PdfView *>(tabs->currentWidget());
     const bool loaded = view && view->pageCount() > 0;
     enableControls(loaded);
-    const auto checksum = loaded ? view->checksum() : QString();
-    const bool hasChecksum = !checksum.isEmpty();
-    readCheckbox->setEnabled(hasChecksum);
-    readCheckbox->setChecked(hasChecksum &&
-        QSettings(readStatusPath, QSettings::IniFormat).value(checksum).toBool());
+    updateReadingProgress();
     const QSignalBlocker pageBlocker(page), zoomBlocker(zoom);
     page->setRange(1, loaded ? view->pageCount() : 1);
     page->setValue(loaded ? view->currentPage() + 1 : 1);
@@ -494,6 +510,69 @@ void Window::syncControls() {
     setWindowTitle(loaded ? QFileInfo(path).fileName() + " — " + title : title);
     statusBar()->showMessage(loaded ? QFileInfo(path).fileName() : "Ready to read");
     syncSearch();
+}
+
+void Window::updateReadingProgress(const QList<int> &viewedPages) {
+    const auto checksum = view ? view->checksum() : QString();
+    if (checksum.isEmpty()) {
+        readProgressLabel->clear();
+        readProgressLabel->setToolTip({});
+        return;
+    }
+    const int pageCount = view->pageCount();
+    auto &pages = readingProgress[checksum];
+    if (pages.isEmpty()) {
+        QSettings settings(readStatusPath, QSettings::IniFormat);
+        pages = parsePageRanges(settings.value(checksum).toString(), pageCount);
+    } else if (pages.size() != pageCount) {
+        pages.resize(pageCount);
+    }
+    bool changed = false;
+    for (int index : viewedPages) {
+        if (pages.testBit(index)) continue;
+        pages.setBit(index);
+        changed = true;
+    }
+    if (changed) {
+        pendingProgress.insert(checksum);
+        if (!progressSaveTimer.isActive()) progressSaveTimer.start(500);
+    } else if (!viewedPages.isEmpty()) {
+        return;
+    }
+    const auto count = pages.count(true);
+    readProgressLabel->setText(QString("%1% viewed").arg(100LL * count / pageCount));
+    readProgressLabel->setToolTip(QString("%1 of %2 pages viewed").arg(count).arg(pageCount));
+}
+
+void Window::saveReadingProgress() {
+    if (pendingProgress.isEmpty()) return;
+    auto retry = [this] {
+        statusBar()->showMessage("Could not save the viewed pages.", 5000);
+        progressSaveTimer.start(5000);
+    };
+    QLockFile lock(readStatusPath + ".merge.lock");
+    if (!QDir().mkpath(QFileInfo(readStatusPath).absolutePath()) || !lock.tryLock()) {
+        retry();
+        return;
+    }
+    QSettings settings(readStatusPath, QSettings::IniFormat);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        retry();
+        return;
+    }
+    for (const auto &checksum : std::as_const(pendingProgress)) {
+        auto &pages = readingProgress[checksum];
+        pages |= parsePageRanges(settings.value(checksum).toString(), pages.size());
+        settings.setValue(checksum, formatPageRanges(pages));
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        retry();
+        return;
+    }
+    pendingProgress.clear();
+    updateReadingProgress();
 }
 
 void Window::syncSearch() {
