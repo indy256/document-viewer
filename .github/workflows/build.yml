@@ -60,24 +60,42 @@ jobs:
 
       - name: Cache compiled Windows Qt
         if: runner.os == 'Windows'
-        id: qt-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:/qt-lto/install
           key: qt-source-6.11.2-${{ matrix.msvc-arch }}-${{ steps.qt-toolchain.outputs.msvc }}-${{ steps.qt-toolchain.outputs.sdk }}-${{ hashFiles('build-qt-msvc.ps1', 'scripts/invoke-checked.ps1') }}
 
+      - name: Locate restored Windows Qt
+        if: runner.os == 'Windows'
+        id: qt-install
+        shell: pwsh
+        run: |
+          $prefix = 'C:/qt-lto/install'
+          $config = 'lib/cmake/Qt6/Qt6Config.cmake'
+          # Cache entries created on C: can be relative to the workspace and restore onto D:.
+          $workspaceDrive = [IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE).Replace('\', '/')
+          $workspacePrefix = "${workspaceDrive}qt-lto/install"
+          if (!(Test-Path -LiteralPath "$prefix/$config" -PathType Leaf) -and
+              (Test-Path -LiteralPath "$workspacePrefix/$config" -PathType Leaf)) {
+            $prefix = $workspacePrefix
+          }
+          "prefix=$prefix" >> $env:GITHUB_OUTPUT
+          "ready=$((Test-Path -LiteralPath "$prefix/$config" -PathType Leaf).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
       - name: Compile Windows Qt with MSVC and LTO
-        if: runner.os == 'Windows' && steps.qt-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && steps.qt-install.outputs.ready != 'true'
         shell: pwsh
         run: ./build-qt-msvc.ps1 -UseCurrentEnvironment -Architecture ${{ matrix.msvc-arch }} -Prefix C:/qt-lto/install -SourceRoot C:/qt-lto/src -BuildRoot C:/qt-lto/build -Jobs 4
 
       - name: Use compiled Windows Qt
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          QT_PREFIX: ${{ steps.qt-install.outputs.prefix }}
         run: |
-          'C:/qt-lto/install/bin' >> $env:GITHUB_PATH
-          'CMAKE_PREFIX_PATH=C:/qt-lto/install' >> $env:GITHUB_ENV
-          'QT_QPA_PLATFORM_PLUGIN_PATH=C:/qt-lto/install/plugins/platforms' >> $env:GITHUB_ENV
+          "$env:QT_PREFIX/bin" >> $env:GITHUB_PATH
+          "CMAKE_PREFIX_PATH=$env:QT_PREFIX" >> $env:GITHUB_ENV
+          "QT_QPA_PLATFORM_PLUGIN_PATH=$env:QT_PREFIX/plugins/platforms" >> $env:GITHUB_ENV
 
       - name: Install Qt
         if: runner.os != 'Windows'
