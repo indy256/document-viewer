@@ -243,7 +243,7 @@ private slots:
     void copyFormats() {
         QFETCH(bool, epub);
         QTemporaryDir directory;
-        const auto path = directory.filePath(epub ? "copy.epub" : "copy.pdf");
+        const auto path = directory.filePath(epub ? "copy book.epub" : "copy book.pdf");
         const QString expected = epub ? QString("Next chapter") : QString::fromUtf8("caf\xc3\xa9 \xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82");
         QByteArray pdf;
         QString error;
@@ -295,23 +295,31 @@ private slots:
         FPDFText_ClosePage(text);
         FPDF_ClosePage(page);
         FPDF_CloseDocument(doc);
+        auto copyFromMenu = [&](int index, const QString &label) {
+            QApplication::clipboard()->setText("old clipboard");
+            QTimer::singleShot(0, &window, [view, index, label] {
+                auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                QVERIFY(menu);
+                const auto closeMenu = qScopeGuard([menu] { menu->close(); });
+                QCOMPARE(menu->actions().first()->isEnabled(), view->hasSelection());
+                const auto action = menu->actions().value(index);
+                QVERIFY(action);
+                QCOMPARE(action->text(), label);
+                QVERIFY(action->isEnabled());
+                menu->setActiveAction(action);
+                QTest::keyClick(menu, Qt::Key_Return);
+            });
+            QContextMenuEvent context(QContextMenuEvent::Mouse, first, view->viewport()->mapToGlobal(first));
+            QApplication::sendEvent(view->viewport(), &context);
+        };
+        copyFromMenu(1, "Copy document path");
+        QCOMPARE(QApplication::clipboard()->text(), QDir::toNativeSeparators(path));
         QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, first);
         QTest::mouseMove(view->viewport(), last);
         QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, last);
         QCOMPARE(view->selectedText(), expected);
         QCOMPARE(view->currentPage(), 0); // Dragging linked text must not follow its link.
-        QApplication::clipboard()->setText("old clipboard");
-        QTimer::singleShot(0, &window, [] {
-            auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-            QVERIFY(menu);
-            const auto copy = menu->actions().first();
-            QCOMPARE(copy->text(), QString("Copy"));
-            QVERIFY(copy->isEnabled());
-            menu->setActiveAction(copy);
-            QTest::keyClick(menu, Qt::Key_Return);
-        });
-        QContextMenuEvent context(QContextMenuEvent::Mouse, first, view->viewport()->mapToGlobal(first));
-        QApplication::sendEvent(view->viewport(), &context);
+        copyFromMenu(0, "Copy");
         QCOMPARE(QApplication::clipboard()->text(), expected);
         // Document Copy must not consume shortcuts from editable toolbar fields.
         const auto field = window.findChild<QComboBox *>()->lineEdit();

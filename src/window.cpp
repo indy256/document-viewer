@@ -4,6 +4,7 @@
 #include "fileassociations.h"
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QShowEvent>
@@ -111,24 +112,27 @@ Window::Window(const QString &sessionFile, int autosaveIntervalMs)
 
 void Window::contextMenuEvent(QContextMenuEvent *event) {
     QMenu menu(this);
-    auto copy = menu.addAction("Copy");
+    auto copy = menu.addAction("Copy", this, [this] { if (view) view->copySelection(); });
     copy->setShortcut(QKeySequence::Copy);
     copy->setEnabled(view && view->hasSelection());
+    const auto path = view ? view->property("documentPath").toString() : QString();
+    menu.addAction("Copy document path", [path] {
+        QApplication::clipboard()->setText(QDir::toNativeSeparators(path));
+    })->setEnabled(!path.isEmpty());
     menu.addSeparator();
-    auto registration = menu.addAction("Register file types");
-    auto update = menu.addAction("Update to latest version");
-    const auto selected = menu.exec(event->globalPos());
-    event->accept();
-    if (selected == copy && view) view->copySelection();
-    if (selected == registration) {
+    menu.addAction("Register file types", this, [this] {
         const auto error = registerDocumentFileTypes();
         if (!error.isEmpty()) QMessageBox::warning(this, "Register file types", error);
         else QMessageBox::information(this, "Register file types",
             "Document Viewer is now available in Open With for PDF, EPUB, and DjVu files.\n\n"
             "Choose your default viewer in your system's Open With or Default Apps settings. "
             "Register again if you move the application.");
-    }
-    if (selected == update && Updater::installLatest(this, [this] { return saveSession(); })) close();
+    });
+    menu.addAction("Update to latest version", this, [this] {
+        if (Updater::installLatest(this, [this] { return saveSession(); })) close();
+    });
+    event->accept();
+    menu.exec(event->globalPos());
 }
 
 void Window::mousePressEvent(QMouseEvent *event) {
